@@ -238,3 +238,63 @@
       is-settled: false,
       created-block: block-height,
     })
+
+    ;; Update protocol state
+    (var-set option-counter (+ option-id u1))
+    (var-set active-options (+ (var-get active-options) u1))
+    (update-user-position tx-sender 1)
+
+    (ok option-id)
+  )
+)
+
+(define-public (acquire-option
+    (sbtc-token <sip010-fungible-token>)
+    (option-id uint)
+  )
+  (let ((option-data (unwrap! (get-option-details option-id) ERR-OPTION-NOT-FOUND)))
+    ;; Validation checks
+    (asserts! (< block-height (get expiry-block option-data)) ERR-EXPIRED)
+    (asserts! (not (get is-settled option-data)) ERR-ALREADY-SETTLED)
+    (asserts! (not (is-eq tx-sender (get writer option-data))) ERR-UNAUTHORIZED)
+
+    ;; Premium payment to option writer
+    (try! (execute-token-transfer sbtc-token (get premium option-data) tx-sender
+      (get writer option-data)
+    ))
+
+    ;; Transfer option ownership
+    (map-set option-contracts { id: option-id }
+      (merge option-data { holder: tx-sender })
+    )
+
+    ;; Update trading metrics
+    (var-set total-volume (+ (var-get total-volume) (get premium option-data)))
+    (update-user-position tx-sender 1)
+
+    (ok true)
+  )
+)
+
+(define-public (execute-option
+    (sbtc-token <sip010-fungible-token>)
+    (option-id uint)
+  )
+  (let (
+      (option-data (unwrap! (get-option-details option-id) ERR-OPTION-NOT-FOUND))
+      (market-price (get-current-btc-price))
+    )
+    ;; Authorization and state validation
+    (asserts! (is-eq tx-sender (get holder option-data)) ERR-UNAUTHORIZED)
+    (asserts! (< block-height (get expiry-block option-data)) ERR-EXPIRED)
+    (asserts! (not (get is-settled option-data)) ERR-ALREADY-SETTLED)
+
+    ;; Profitability check for exercise
+    (if (is-eq (get option-type option-data) CALL)
+      (asserts! (> market-price (get strike-price option-data))
+        ERR-INVALID-AMOUNT
+      )
+      (asserts! (< market-price (get strike-price option-data))
+        ERR-INVALID-AMOUNT
+      )
+    )
