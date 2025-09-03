@@ -298,3 +298,56 @@
         ERR-INVALID-AMOUNT
       )
     )
+
+    ;; Execute settlement - transfer collateral to holder
+    (try! (execute-token-transfer sbtc-token (get collateral option-data)
+      (as-contract tx-sender) tx-sender
+    ))
+
+    ;; Finalize contract state
+    (map-set option-contracts { id: option-id }
+      (merge option-data { is-settled: true })
+    )
+
+    ;; Update global metrics
+    (var-set active-options (- (var-get active-options) u1))
+    (update-user-position tx-sender -1)
+
+    (ok true)
+  )
+)
+
+(define-public (claim-expired-collateral
+    (sbtc-token <sip010-fungible-token>)
+    (option-id uint)
+  )
+  (let ((option-data (unwrap! (get-option-details option-id) ERR-OPTION-NOT-FOUND)))
+    ;; Validate expiry and ownership
+    (asserts! (>= block-height (get expiry-block option-data)) ERR-NOT-EXPIRED)
+    (asserts! (not (get is-settled option-data)) ERR-ALREADY-SETTLED)
+    (asserts! (is-eq tx-sender (get writer option-data)) ERR-UNAUTHORIZED)
+
+    ;; Return locked collateral to writer
+    (try! (execute-token-transfer sbtc-token (get collateral option-data)
+      (as-contract tx-sender) (get writer option-data)
+    ))
+
+    ;; Mark as settled
+    (map-set option-contracts { id: option-id }
+      (merge option-data { is-settled: true })
+    )
+
+    ;; Update metrics
+    (var-set active-options (- (var-get active-options) u1))
+
+    (ok true)
+  )
+)
+
+;; PROTOCOL INITIALIZATION
+
+(begin
+  (var-set option-counter u1)
+  (var-set total-volume u0)
+  (var-set active-options u0)
+)
